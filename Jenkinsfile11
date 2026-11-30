@@ -19,7 +19,7 @@ pipeline {
         sh 'docker build -t todo .'
         
         // Run the container with a specific name (e.g., 'todo_container')
-        sh 'docker run -d -p 8100:8000 --name todo_container todo'
+        sh 'docker run -d -p 8100:8100 --name todo_container todo'
       }
       post {
         always {
