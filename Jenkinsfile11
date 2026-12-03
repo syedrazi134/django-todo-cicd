@@ -1,41 +1,89 @@
 pipeline {
   agent any
 
+  parameters {
+    string(name: 'REPO_URL', defaultValue: 'https://github.com/syedrazi134/django-todo-cicd.git', description: 'GitHub repository URL')
+    string(name: 'BRANCH',   defaultValue: 'develop', description: 'Branch to build (develop or feature)')
+  }
+
   stages {
-      stage('Build') {
+
+    // ---------------- Task 1: Code Checkout ----------------
+    stage('Code Checkout') {
+      steps {
+        script {
+          def scmVars = git url: "${params.REPO_URL}", branch: "${params.BRANCH}"
+          env.CURRENT_BRANCH = scmVars.GIT_BRANCH.replaceFirst('^origin/', '')
+          env.REMOTE_URL     = scmVars.GIT_URL ?: params.REPO_URL
+          env.REPO_NAME      = env.REMOTE_URL.tokenize('/').last().replace('.git', '')
+        }
+        echo "Repository name : ${env.REPO_NAME}"
+        echo "Remote URL      : ${env.REMOTE_URL}"
+        echo "Current branch  : ${env.CURRENT_BRANCH}"
+        sh 'echo "--- Workspace contents ---"; ls -la'
+      }
+    }
+
+    stage('Build') {
       agent {
         docker { image 'django:latest' }
       }
       steps {
-            // Run the Django server in the foreground
-            sh 'python3 manage.py' 
-            echo 'Django server started. Proceeding to next stage...'
+        sh 'python3 manage.py'
+        echo 'Django check done. Proceeding to next stage...'
       }
     }
 
+    // ------- Task 3 (two containers) + Task 5 (develop only) -------
     stage('Deploy') {
+      when {
+        expression { env.CURRENT_BRANCH == 'develop' }
+      }
       steps {
-        // Build the image
+        // Task 2 step 5: to test failure, change the next line to 'docker biuld -t todo .'
         sh 'docker build -t todo .'
-        
-        // Run the container with a specific name (e.g., 'todo_container')
-        sh 'docker run -d -p 8100:8100 --name todo_container todo'
+
+        // remove leftovers from earlier runs
+        sh 'docker rm -f todo_container1 todo_container2 || true'
+
+        // two containers from the same image
+        sh 'docker run -d -p 8000:8000 --name todo_container1 todo'
+        sh 'docker run -d -p 8001:8000 --name todo_container2 todo'
+
+        // verify both are running
+        sh '''
+          sleep 5
+          docker ps --filter "name=todo_container1" --filter "name=todo_container2"
+          for c in todo_container1 todo_container2; do
+            if [ "$(docker inspect -f '{{.State.Running}}' $c)" = "true" ]; then
+              echo "$c is running"
+            else
+              echo "$c is NOT running"; exit 1
+            fi
+          done
+        '''
       }
       post {
         always {
-          echo 'Waiting for 2 minutes before stopping and deleting containers...'
-          // Sleep for 2 minutes before stopping and deleting containers
-          sleep 120
-
-          // Stop the container using its name
-          echo 'Stopping container...'
-          sh 'docker stop todo_container'
-
-          // Remove the container
-          echo 'Removing container...'
-          sh 'docker rm todo_container'
+          // stop and remove both containers after deployment
+          echo 'Stopping and removing containers...'
+          sh 'docker stop todo_container1 todo_container2 || true'
+          sh 'docker rm todo_container1 todo_container2 || true'
         }
       }
+    }
+  }
+
+  // ---------------- Task 2: pipeline-level post ----------------
+  post {
+    success {
+      echo 'Pipeline executed successfully'
+    }
+    failure {
+      echo 'Pipeline execution failed'
+    }
+    always {
+      echo 'Pipeline execution completed'
     }
   }
 }
